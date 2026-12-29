@@ -199,21 +199,53 @@ def freeze_code(atm, atm_index, frozen_list, options):
 
 def replace_nonamber_names(atm_types):
     """ Replaces non-AMBER FF names (recogized by small caps in the first \
-        character) by made-up ones """
+        character) by made-up ones. Made-up names never reuse a name that \
+        is already taken, either by a type that keeps its name or by an \
+        earlier replacement. """
     conversion = {}
     suffix_index = 0
+    # The first suffixes are the ones that have always been used, so that
+    # existing conversions do not change; the rest only come into play
+    # when a name would clash or there are more types than suffixes
     suffixes = ["E", "F", "D", "G", "I", "J", "K", "L", "M", "Q", "S", "U",
-                "Y", "Z", "6", "7", "9", "0"]
+                "Y", "Z", "6", "7", "9", "0",
+                "A", "B", "C", "H", "N", "O", "P", "R", "T", "V", "W", "X",
+                "1", "2", "3", "4", "5", "8"]
+
+    def is_nonamber(atm_type):
+        return atm_type[0].isupper() is False and atm_type[0].isdigit() is False
+
+    # Names that will be taken by types that are not renamed, so that a
+    # made-up name cannot clash with them (e.g. "cd" must not become "CI"
+    # when a "CI" type is already present)
+    used_names = {atm_type for atm_type in atm_types
+                  if not is_nonamber(atm_type) and atm_type not in ("Na+", "Cl-")}
+
+    def made_up_name(prefix):
+        """First unused made-up name starting with prefix, searching from
+        the current suffix and wrapping around if needed"""
+        nonlocal suffix_index
+        for offset in range(len(suffixes)):
+            index = (suffix_index + offset) % len(suffixes)
+            name = prefix + suffixes[index]
+            if name not in used_names:
+                suffix_index = index + 1
+                used_names.add(name)
+                return name
+        sys.exit(f"Too many atom types starting with \"{prefix.lower()}\" "
+                 "to give them all distinct names. Program stopped.")
 
     for atm_type in sorted(atm_types):
-        if atm_type[0].isupper() is False and atm_type[0].isdigit() is False:
-            conversion[atm_type] = atm_type[0].upper() + suffixes[suffix_index]
-            suffix_index += 1
-        elif atm_type == "Na+":
-            conversion[atm_type] = "QN"  # To avoid Gaussian confusion w/NA
-        elif atm_type == "Cl-":
-            conversion[atm_type] = "QC"
-
+        if is_nonamber(atm_type):
+            conversion[atm_type] = made_up_name(atm_type[0].upper())
+        elif atm_type in ("Na+", "Cl-"):
+            # QN to avoid Gaussian confusion w/NA
+            preferred = "QN" if atm_type == "Na+" else "QC"
+            if preferred not in used_names:
+                conversion[atm_type] = preferred
+                used_names.add(preferred)
+            else:
+                conversion[atm_type] = made_up_name("Q")
         else:
             conversion[atm_type] = atm_type
     return conversion
